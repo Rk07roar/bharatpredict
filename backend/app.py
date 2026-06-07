@@ -11,6 +11,7 @@ app = Flask(__name__)
 CORS(app)
 
 from data.fetcher import StockDataFetcher
+from data.stock_loader import get_stock_list
 from models.ensemble import EnsemblePredictor
 from models.lstm_model import LSTMPredictor
 from models.arima_model import ARIMAPredictor
@@ -29,12 +30,54 @@ def health():
 
 
 @app.route("/api/search", methods=["GET"])
-def search_stocks():
-    """Search NSE/BSE stocks by name or symbol"""
+def search_stocks_route():
+    """Search NSE/BSE stocks by name or symbol (full universe)"""
     query = request.args.get("q", "").upper()
     exchange = request.args.get("exchange", "NSE")
     results = fetcher.search(query, exchange)
     return jsonify(results)
+
+
+@app.route("/api/stocks", methods=["GET"])
+def list_all_stocks():
+    """
+    Return the complete listed-stock universe for an exchange.
+    ?exchange=NSE|BSE   (default NSE)
+    ?page=1&per_page=100  for pagination
+    """
+    exchange = request.args.get("exchange", "NSE").upper()
+    page     = int(request.args.get("page",     1))
+    per_page = min(int(request.args.get("per_page", 100)), 500)
+
+    stocks = get_stock_list(exchange)
+    total  = len(stocks)
+    start  = (page - 1) * per_page
+    end    = start + per_page
+
+    return jsonify({
+        "exchange":  exchange,
+        "total":     total,
+        "page":      page,
+        "per_page":  per_page,
+        "pages":     (total + per_page - 1) // per_page,
+        "stocks":    stocks[start:end],
+    })
+
+
+@app.route("/api/stocks/refresh", methods=["POST"])
+def refresh_stock_lists():
+    """Force re-download of NSE & BSE stock lists from source."""
+    from data import stock_loader
+    stock_loader._cache.clear()
+    nse = stock_loader.load_nse()
+    bse = stock_loader.load_bse()
+    stock_loader._cache["NSE"] = nse
+    stock_loader._cache["BSE"] = bse
+    return jsonify({
+        "status": "refreshed",
+        "nse_count": len(nse),
+        "bse_count": len(bse),
+    })
 
 
 @app.route("/api/quote/<symbol>", methods=["GET"])

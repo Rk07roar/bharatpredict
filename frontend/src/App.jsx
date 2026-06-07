@@ -92,7 +92,7 @@ function generateMockData(symbol) {
   return {
     symbol, exchange: "NSE",
     current_price: current,
-    meta: { name: POPULAR_STOCKS.find(s => s.symbol === symbol)?.name ?? symbol, sector: "—", market_cap: basePrice * 1e8 },
+    meta: { name: symbol, sector: "—", market_cap: basePrice * 1e8 },
     historical: data,
     ensemble: {
       target_price: +target.toFixed(2),
@@ -332,10 +332,18 @@ export default function BharatPredict() {
   const handleSearch = async (q) => {
     setSearchQuery(q);
     if (!q) { setSearchResults([]); return; }
-    const filtered = POPULAR_STOCKS.filter(s =>
-      s.symbol.includes(q.toUpperCase()) || s.name.toLowerCase().includes(q.toLowerCase())
-    );
-    setSearchResults(filtered.slice(0, 8));
+    try {
+      const r = await fetch(`${API_BASE}/search?q=${encodeURIComponent(q)}&exchange=${exchange}`);
+      if (!r.ok) throw new Error();
+      const data = await r.json();
+      setSearchResults(data.slice(0, 12));
+    } catch {
+      // Fallback: filter popular stocks locally when backend is offline
+      const filtered = POPULAR_STOCKS.filter(s =>
+        s.symbol.includes(q.toUpperCase()) || s.name.toLowerCase().includes(q.toLowerCase())
+      );
+      setSearchResults(filtered.slice(0, 8));
+    }
   };
 
   const selectStock = (s) => {
@@ -343,6 +351,41 @@ export default function BharatPredict() {
     setSearchQuery("");
     setSearchResults([]);
     runPrediction(s.symbol, exchange, horizon);
+  };
+
+  // Called by Predict button and Enter key
+  const handlePredict = async () => {
+    const q = searchQuery.trim().toUpperCase();
+    if (!q) {
+      // Nothing typed — run with currently selected symbol
+      runPrediction(symbol, exchange, horizon);
+      return;
+    }
+    // If the typed text exactly matches a search result already shown, use it
+    if (searchResults.length > 0) {
+      const exact = searchResults.find(s => s.symbol === q) || searchResults[0];
+      selectStock(exact);
+      return;
+    }
+    // Otherwise ask the backend for the best match
+    try {
+      const r = await fetch(`${API_BASE}/search?q=${encodeURIComponent(q)}&exchange=${exchange}`);
+      const data = r.ok ? await r.json() : [];
+      if (data.length > 0) {
+        selectStock(data[0]);
+      } else {
+        // Treat the typed text as a raw symbol and try anyway
+        setSymbol(q);
+        setSearchQuery("");
+        setSearchResults([]);
+        runPrediction(q, exchange, horizon);
+      }
+    } catch {
+      setSymbol(q);
+      setSearchQuery("");
+      setSearchResults([]);
+      runPrediction(q, exchange, horizon);
+    }
   };
 
   // Chart data: merge historical + forecast
@@ -405,6 +448,7 @@ export default function BharatPredict() {
             <input
               value={searchQuery}
               onChange={e => handleSearch(e.target.value)}
+              onKeyDown={e => { if (e.key === "Enter") handlePredict(); }}
               placeholder="Search stock symbol or name… (e.g. TCS, HDFC, Reliance)"
               style={{ flex: 1, padding: "10px 16px", borderRadius: 10, border: "none", fontSize: 15, background: "rgba(255,255,255,0.12)", color: "white", outline: "none" }}
             />
@@ -412,7 +456,7 @@ export default function BharatPredict() {
               style={{ background: "rgba(255,255,255,0.15)", color: "white", border: "0.5px solid rgba(255,255,255,0.3)", borderRadius: 10, padding: "0 12px", fontSize: 14 }}>
               {HORIZONS.map(h => <option key={h.value} value={h.value} style={{ color: "#000" }}>{h.label}</option>)}
             </select>
-            <button onClick={() => runPrediction()} disabled={loading}
+            <button onClick={handlePredict} disabled={loading}
               style={{ background: "#3b82f6", color: "white", border: "none", borderRadius: 10, padding: "0 20px", fontSize: 14, fontWeight: 500, cursor: "pointer", opacity: loading ? 0.7 : 1 }}>
               {loading ? "Analysing…" : "Predict"}
             </button>
@@ -432,7 +476,7 @@ export default function BharatPredict() {
           )}
         </div>
 
-        {/* Popular stocks */}
+        {/* Popular quick-access chips */}
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 12 }}>
           {POPULAR_STOCKS.slice(0, 10).map(s => (
             <button key={s.symbol} onClick={() => selectStock(s)}
